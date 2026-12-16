@@ -11,6 +11,14 @@ namespace GeocercaNotificationsService.Services;
 /// </summary>
 public sealed class EventPollingService : BackgroundService
 {
+    private const int PollingBatchLimit = 100;
+
+    private static readonly HashSet<string> GeofenceEventTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "geofenceEnter",
+        "geofenceExit"
+    };
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IConfiguration _configuration;
     private readonly ILogger<EventPollingService> _logger;
@@ -60,32 +68,66 @@ public sealed class EventPollingService : BackgroundService
             return;
         }
 
-        // Construir la cláusula IN dinámicamente según los handlers registrados.
-        // Para geocercas (geofenceEnter/geofenceExit) no se aplica filtro de antigüedad para no perder
-        // el registro en visitas_geocerca. Para las demás alertas sí se filtran por AlertMaxAgeMinutes
-        // para que las filas históricas en deviceevent no bloqueen ni inunden el tiempo real.
+        // Separar geocercas (sin filtro de antigüedad para no perder visitas_geocerca)
+        // del resto de alertas (solo dentro de la ventana AlertMaxAgeMinutes) en ramas
+        // independientes con UNION ALL para que MySQL use idx_deviceevent_enviado_tipo_tiempo.
         var maxAgeMinutes = _configuration.GetValue("AlertMaxAgeMinutes", 5);
         var minAlertServerTime = maxAgeMinutes > 0
             ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (maxAgeMinutes * 60L)
             : 0L;
 
-        var inClause = string.Join(", ", supportedTypes.Select((_, i) => $"@type{i}"));
-        var sql = $"""
-            SELECT * FROM deviceevent
-            WHERE eventType IN ({inClause})
-              AND isEnviado = 0
-              AND (eventType IN ('geofenceEnter', 'geofenceExit') OR serverTime >= @MinAlertServerTime)
-            ORDER BY serverTime ASC
-            LIMIT 100
-            """;
+        var geofenceTypes = supportedTypes.Where(t => GeofenceEventTypes.Contains(t)).ToList();
+        var otherTypes = supportedTypes.Where(t => !GeofenceEventTypes.Contains(t)).ToList();
 
         var parameters = new DynamicParameters();
-        parameters.Add("MinAlertServerTime", minAlertServerTime);
-        var typeList = supportedTypes.ToList();
-        for (int i = 0; i < typeList.Count; i++)
+        var branches = new List<string>(2);
+
+        if (geofenceTypes.Count > 0)
         {
-            parameters.Add($"type{i}", typeList[i]);
+            var geoInClause = string.Join(", ", geofenceTypes.Select((_, i) => $"@geoType{i}"));
+            for (int i = 0; i < geofenceTypes.Count; i++)
+            {
+                parameters.Add($"geoType{i}", geofenceTypes[i]);
+            }
+
+            branches.Add($"""
+                SELECT * FROM deviceevent
+                WHERE isEnviado = 0
+                  AND eventType IN ({geoInClause})
+                ORDER BY serverTime ASC
+                LIMIT {PollingBatchLimit}
+                """);
         }
+
+        if (otherTypes.Count > 0)
+        {
+            var otherInClause = string.Join(", ", otherTypes.Select((_, i) => $"@otherType{i}"));
+            for (int i = 0; i < otherTypes.Count; i++)
+            {
+                parameters.Add($"otherType{i}", otherTypes[i]);
+            }
+
+            parameters.Add("MinAlertServerTime", minAlertServerTime);
+
+            branches.Add($"""
+                SELECT * FROM deviceevent
+                WHERE isEnviado = 0
+                  AND eventType IN ({otherInClause})
+                  AND serverTime >= @MinAlertServerTime
+                ORDER BY serverTime ASC
+                LIMIT {PollingBatchLimit}
+                """);
+        }
+
+        var sql = branches.Count == 1
+            ? branches[0]
+            : $"""
+                ({branches[0]})
+                UNION ALL
+                ({branches[1]})
+                ORDER BY serverTime ASC
+                LIMIT {PollingBatchLimit}
+                """;
 
         var connectionString = _configuration.GetConnectionString("GtsDatabase");
         await using var connection = new MySqlConnection(connectionString);
