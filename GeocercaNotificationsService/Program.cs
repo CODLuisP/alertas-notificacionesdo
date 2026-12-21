@@ -1,12 +1,15 @@
 using System.Reflection;
+using System.Threading.RateLimiting;
 using Dapper;
 using GeocercaNotificationsService.Auth;
 using GeocercaNotificationsService.Handlers;
 using GeocercaNotificationsService.Hubs;
+using GeocercaNotificationsService.Models;
 using GeocercaNotificationsService.Repositories;
 using GeocercaNotificationsService.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.OpenApi.Models;
 
 // Permitir mapeo automático de columnas con guion bajo (snake_case a PascalCase en Dapper)
@@ -28,6 +31,7 @@ builder.Services.AddControllers();
 // ── 3. Repositorios ───────────────────────────────────────────────────────────
 builder.Services.AddScoped<IVisitasGeocercaRepository, VisitasGeocercaRepository>();
 builder.Services.AddSingleton<IConfiguracionRepository, ConfiguracionRepository>();
+builder.Services.AddSingleton<ICombustibleRepository, CombustibleRepository>();
 
 // ── 4. SignalR ────────────────────────────────────────────────────────────────
 builder.Services.AddSignalR();
@@ -41,11 +45,37 @@ builder.Services.AddScoped<EventHandlerRegistry>();
 // ── 6. Background services de sondeo ─────────────────────────────────────────
 builder.Services.AddHostedService<EventPollingService>();
 
-// ── 7. WhatsApp y Sincronización con Traccar ──────────────────────────────────
+// ── 7. WhatsApp, Sincronización con Traccar y Combustible (Osinergmin) ────────
 builder.Services.AddHttpClient<IWhatsAppClient, WhatsAppClient>();
 builder.Services.AddHttpClient<ITraccarSpeedLimitService, TraccarSpeedLimitService>();
+builder.Services.AddHttpClient<ICombustibleService, CombustibleService>();
 builder.Services.AddScoped<IWhatsAppNotificationService, WhatsAppNotificationService>();
 builder.Services.AddHostedService<WhatsAppPollingService>();
+builder.Services.AddHostedService<CombustibleDailyWorker>();
+
+// ── 7b. Rate Limiting por IP para endpoints públicos de combustible ───────────
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, token) =>
+    {
+        context.HttpContext.Response.ContentType = "application/json; charset=utf-8";
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            new CombustibleErrorResponse { Mensaje = "Demasiadas solicitudes desde esta IP. Intente nuevamente en un minuto." },
+            cancellationToken: token);
+    };
+    options.AddPolicy("CombustiblePublic", httpContext =>
+    {
+        var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(ip, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 60,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        });
+    });
+});
 
 // ── 8. Autenticación con Token Estático Permanente (y fallback JWT) ───────────
 builder.Services.AddAuthentication("StaticToken")
@@ -131,6 +161,7 @@ var app = builder.Build();
 app.UseForwardedHeaders();
 
 app.UseCors();
+app.UseRateLimiter();
 
 // Swagger UI: configurable vía variable EnableSwagger (default: true).
 // Configura PreSerializeFilters para que cuando se use detrás de Nginx, el botón 'Execute'
