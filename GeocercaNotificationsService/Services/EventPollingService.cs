@@ -135,8 +135,11 @@ public sealed class EventPollingService : BackgroundService
 
         var events = (await connection.QueryAsync<DeviceEvent>(sql, parameters)).ToList();
 
-        _logger.LogInformation(
-            "Ciclo de sondeo: {Count} evento(s) pendiente(s) encontrado(s)", events.Count);
+        if (events.Count > 0)
+        {
+            _logger.LogInformation(
+                "Ciclo de sondeo: {Count} evento(s) pendiente(s) encontrado(s)", events.Count);
+        }
 
         foreach (var evt in events)
         {

@@ -223,11 +223,26 @@ app.MapGet("/monitor", (IWebHostEnvironment env) =>
 });
 
 // Endpoint de salud para Docker Healthcheck y monitor de DigitalOcean
-app.MapGet("/health", () => Results.Ok(new
+app.MapGet("/health", async (ICombustibleRepository combustibleRepo, ICombustibleService combustibleSvc, CancellationToken ct) =>
 {
-    service = "GeocercaNotificationsService",
-    status = "running",
-    timestamp = DateTime.UtcNow
-}));
+    var ultimaFecha = await combustibleRepo.GetUltimaFechaGuardadaAsync(ct);
+    var limaToday = DateOnly.FromDateTime(combustibleSvc.GetLimaNow());
+    var alDia = DateOnly.TryParse(ultimaFecha, out var parsed) && (limaToday.DayNumber - parsed.DayNumber) <= 1;
+    var snap = CombustibleStatusTracker.Snapshot();
+
+    return Results.Ok(new
+    {
+        service = "GeocercaNotificationsService",
+        status = "running",
+        timestamp = DateTime.UtcNow,
+        combustible = new
+        {
+            ultimaFechaGuardada = ultimaFecha,
+            alDia,
+            ultimoIntentoUtc = snap.UltimoIntentoUtc,
+            ultimoError = snap.UltimoError
+        }
+    });
+});
 
 app.Run();

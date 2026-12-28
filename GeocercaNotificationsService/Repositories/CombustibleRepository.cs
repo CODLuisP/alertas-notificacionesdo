@@ -120,6 +120,16 @@ public sealed class CombustibleRepository : ICombustibleRepository
         return count >= 3;
     }
 
+    public async Task<string?> GetUltimaFechaGuardadaAsync(CancellationToken ct = default)
+    {
+        await using var conn = CreateConnection();
+        await conn.OpenAsync(ct);
+
+        return await conn.QueryFirstOrDefaultAsync<string>(new CommandDefinition(
+            "SELECT MAX(fecha) FROM precio_combustible_diario",
+            cancellationToken: ct));
+    }
+
     public async Task<PrecioCombustibleDiaResponse> GetPreciosPorFechaAsync(
         string fechaSolicitada,
         CancellationToken ct = default)

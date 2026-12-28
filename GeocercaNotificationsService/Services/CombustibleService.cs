@@ -67,15 +67,17 @@ public sealed class CombustibleService : ICombustibleService
     public DateTime GetLimaNow() =>
         TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, LimaTimeZone);
 
-    public async Task<CombustibleActualizacionResult> ActualizarDesdeOsinergminAsync(CancellationToken ct = default)
+    public async Task<CombustibleActualizacionResult> ActualizarDesdeOsinergminAsync(
+        CancellationToken ct = default,
+        DateOnly? fechaObjetivoPeru = null)
     {
         var settings = CombustibleSettings.Load(_configuration);
         var limaNow = GetLimaNow();
-        var fechaHoy = DateOnly.FromDateTime(limaNow);
+        var fechaHoy = fechaObjetivoPeru ?? DateOnly.FromDateTime(limaNow);
         var fechaStr = fechaHoy.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var url = settings.ResolveExcelUrl(limaNow.Year);
+        var url = settings.ResolveExcelUrl(fechaHoy.Year);
 
-        _logger.LogInformation("Descargando Excel de Osinergmin para fecha {Fecha}: {Url}", fechaStr, url);
+        _logger.LogInformation("[COMBUSTIBLE] Descargando Excel de Osinergmin para fecha {Fecha}: {Url}", fechaStr, url);
 
         byte[] excelBytes;
         try
@@ -93,23 +95,33 @@ public sealed class CombustibleService : ICombustibleService
             if (!response.IsSuccessStatusCode)
             {
                 var msg = $"Osinergmin respondió HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).";
-                _logger.LogError("Error descargando Excel de Osinergmin: {Mensaje}", msg);
+                _logger.LogError("[COMBUSTIBLE][ERROR] Error descargando Excel de Osinergmin: {Mensaje}", msg);
+                CombustibleStatusTracker.RecordFailure(msg);
                 return new CombustibleActualizacionResult { Exito = false, Fecha = fechaStr, Mensaje = msg };
             }
 
             excelBytes = await response.Content.ReadAsByteArrayAsync(cts.Token);
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            var msg = $"Tiempo de espera agotado ({settings.TimeoutSeconds}s) al descargar Excel de Osinergmin.";
+            _logger.LogError("[COMBUSTIBLE][ERROR] {Mensaje}", msg);
+            CombustibleStatusTracker.RecordFailure(msg);
+            return new CombustibleActualizacionResult { Exito = false, Fecha = fechaStr, Mensaje = msg };
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             var msg = $"Error de red al descargar Excel de Osinergmin: {ex.Message}";
-            _logger.LogError(ex, "Fallo de descarga desde Osinergmin");
+            _logger.LogError(ex, "[COMBUSTIBLE][ERROR] Fallo de descarga desde Osinergmin");
+            CombustibleStatusTracker.RecordFailure(msg);
             return new CombustibleActualizacionResult { Exito = false, Fecha = fechaStr, Mensaje = msg };
         }
 
         if (excelBytes.Length < 1024)
         {
             var msg = $"Archivo descargado demasiado pequeño ({excelBytes.Length} bytes).";
-            _logger.LogError("{Mensaje}", msg);
+            _logger.LogError("[COMBUSTIBLE][ERROR] {Mensaje}", msg);
+            CombustibleStatusTracker.RecordFailure(msg);
             return new CombustibleActualizacionResult { Exito = false, Fecha = fechaStr, Mensaje = msg };
         }
 
@@ -126,20 +138,23 @@ public sealed class CombustibleService : ICombustibleService
         catch (Exception ex)
         {
             var msg = $"Error al procesar el archivo Excel de Osinergmin: {ex.Message}";
-            _logger.LogError(ex, "Fallo al leer Excel de Osinergmin");
+            _logger.LogError(ex, "[COMBUSTIBLE][ERROR] Fallo al leer Excel de Osinergmin");
+            CombustibleStatusTracker.RecordFailure(msg);
             return new CombustibleActualizacionResult { Exito = false, Fecha = fechaStr, Mensaje = msg };
         }
 
         if (!parsed.Exito)
         {
-            _logger.LogError("Validación de Excel de Osinergmin falló (no se guardó nada): {Mensaje}", parsed.Mensaje);
+            _logger.LogError("[COMBUSTIBLE][ERROR] Validación de Excel de Osinergmin falló (no se guardó nada): {Mensaje}", parsed.Mensaje);
+            CombustibleStatusTracker.RecordFailure(parsed.Mensaje);
             return parsed;
         }
 
         await _repository.UpsertDiaAsync(fechaStr, parsed.Precios, ct);
+        CombustibleStatusTracker.RecordSuccess(fechaStr);
 
         _logger.LogInformation(
-            "Precios de combustible guardados para {Fecha}: {Resumen}",
+            "[COMBUSTIBLE][OK] Precios de combustible guardados para {Fecha}: {Resumen}",
             fechaStr,
             string.Join(" | ", parsed.Precios.Select(p => $"{p.Combustible}={p.PrecioGalon:F2} ({p.Grifos} grifos)")));
 

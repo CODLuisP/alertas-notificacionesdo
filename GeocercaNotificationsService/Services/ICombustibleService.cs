@@ -6,9 +6,11 @@ public interface ICombustibleService
 {
     /// <summary>
     /// Descarga el Excel de Osinergmin, calcula mediana/mínimo/máximo/grifos para Lima
-    /// y guarda los 3 registros del día actual (hora de Perú) en SQLite.
+    /// y guarda los 3 registros del día indicado (o del día actual en hora de Perú) en SQLite.
     /// </summary>
-    Task<CombustibleActualizacionResult> ActualizarDesdeOsinergminAsync(CancellationToken ct = default);
+    Task<CombustibleActualizacionResult> ActualizarDesdeOsinergminAsync(
+        CancellationToken ct = default,
+        DateOnly? fechaObjetivoPeru = null);
 
     /// <summary>
     /// Parsea un stream de Excel .xlsx de Osinergmin aplicando todas las reglas de filtrado y validación.
