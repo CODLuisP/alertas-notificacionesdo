@@ -47,8 +47,9 @@ public sealed class AlertaNotificacionConfigDto
 {
     /// <summary>
     /// Clave del evento (ej: "geofenceEnter", "geofenceExit", "deviceOverspeed",
-    /// "alarm:sos", "alarm:powercut", "alarm:overspeed", "ignitionOn", "ignitionOff",
-    /// "deviceOnline", "deviceOffline", "deviceUnknown").
+    /// "alarm:sos", "alarm:powercut", "alarm:jamming", "alarm:lowbattery",
+    /// "alarm:hardacceleration", "alarm:hardbraking", "alarm:hardcornering",
+    /// "ignitionOn", "ignitionOff", "deviceOnline", "deviceOffline").
     /// </summary>
     public string EventKey { get; set; } = string.Empty;
     public string Sonido { get; set; } = "clasico";
@@ -177,11 +178,51 @@ public static class AlertEventCatalog
         },
         new()
         {
-            EventKey = "alarm:overspeed",
+            EventKey = "alarm:jamming",
             EventType = "alarm",
-            AlarmType = "overspeed",
-            Nombre = "Alarma de exceso de velocidad (GPS)",
-            Descripcion = "Alarma interna de exceso de velocidad reportada por el equipo GPS",
+            AlarmType = "jamming",
+            Nombre = "Bloqueo de señal (Jammer)",
+            Descripcion = "Detección de interferencia o bloqueador de señal GPS",
+            Severidad = "critical",
+            SonidoDefault = "sirena"
+        },
+        new()
+        {
+            EventKey = "alarm:lowbattery",
+            EventType = "alarm",
+            AlarmType = "lowbattery",
+            Nombre = "Batería baja",
+            Descripcion = "Nivel bajo de batería del equipo GPS o de la unidad",
+            Severidad = "warning",
+            SonidoDefault = "campana"
+        },
+        new()
+        {
+            EventKey = "alarm:hardacceleration",
+            EventType = "alarm",
+            AlarmType = "hardacceleration",
+            Nombre = "Aceleración brusca",
+            Descripcion = "Evento de conducción eficiente por aceleración agresiva",
+            Severidad = "warning",
+            SonidoDefault = "clasico"
+        },
+        new()
+        {
+            EventKey = "alarm:hardbraking",
+            EventType = "alarm",
+            AlarmType = "hardbraking",
+            Nombre = "Frenado brusco",
+            Descripcion = "Evento de conducción eficiente por frenada repentina",
+            Severidad = "warning",
+            SonidoDefault = "clasico"
+        },
+        new()
+        {
+            EventKey = "alarm:hardcornering",
+            EventType = "alarm",
+            AlarmType = "hardcornering",
+            Nombre = "Giro brusco",
+            Descripcion = "Evento de conducción eficiente por curva tomada de forma brusca",
             Severidad = "warning",
             SonidoDefault = "clasico"
         },
@@ -218,15 +259,6 @@ public static class AlertEventCatalog
             EventType = "deviceOffline",
             Nombre = "Unidad desconectada",
             Descripcion = "Cuando una unidad pierde conexión con el servidor",
-            Severidad = "warning",
-            SonidoDefault = "campana"
-        },
-        new()
-        {
-            EventKey = "deviceUnknown",
-            EventType = "deviceUnknown",
-            Nombre = "Estado desconocido",
-            Descripcion = "Cuando no se puede determinar el estado de conexión de una unidad",
             Severidad = "warning",
             SonidoDefault = "campana"
         }

@@ -37,8 +37,7 @@ public sealed class DeviceAlertEventHandler : IEventHandler
         "ignitionOn",
         "ignitionOff",
         "deviceOnline",
-        "deviceOffline",
-        "deviceUnknown"
+        "deviceOffline"
     };
 
     public async Task<bool> HandleAsync(DeviceEvent evt, CancellationToken ct)
@@ -58,6 +57,12 @@ public sealed class DeviceAlertEventHandler : IEventHandler
         }
 
         var eventKey = AlertEventCatalog.ResolveEventKey(evt.EventType, evt.AlarmType);
+
+        // Descartar rápidamente alarmas fuera del catálogo (ej. alarm:vibration) sin consultar SQLite
+        if (!AlertEventCatalog.IsValidEventKey(eventKey))
+        {
+            return true;
+        }
 
         // Verificar si la cuenta tiene esta alerta agregada/activa en "Mis notificaciones"
         var alertConfig = await _configRepo.GetActiveAlertConfigAsync(evt.AccountID, eventKey, ct);

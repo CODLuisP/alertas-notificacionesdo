@@ -159,13 +159,16 @@ public sealed class ConfiguracionRepository : IConfiguracionRepository
             };
         }
 
-        response.Notificaciones = alertasRows.Select(r => new AlertaNotificacionConfigDto
-        {
-            EventKey = r.EventKey,
-            Sonido = r.Sonido,
-            Volumen = r.Volumen,
-            RepetirHastaOk = r.RepetirHastaOk != 0
-        }).ToList();
+        response.Notificaciones = alertasRows
+            .Where(r => AlertEventCatalog.IsValidEventKey(r.EventKey))
+            .Select(r => new AlertaNotificacionConfigDto
+            {
+                EventKey = AlertEventCatalog.GetCanonicalEventKey(r.EventKey),
+                Sonido = r.Sonido,
+                Volumen = r.Volumen,
+                RepetirHastaOk = r.RepetirHastaOk != 0
+            })
+            .ToList();
 
         foreach (var v in velRows)
         {

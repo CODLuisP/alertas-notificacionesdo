@@ -30,7 +30,6 @@ public sealed class AlertasController : ControllerBase
         "ignitionOff",
         "deviceOnline",
         "deviceOffline",
-        "deviceUnknown",
         "geofenceEnter",
         "geofenceExit"
     };
@@ -105,6 +104,17 @@ public sealed class AlertasController : ControllerBase
                     parameters.Add("EventType", key);
                 }
             }
+            else if (activeKeys is not null)
+            {
+                // Optimización: consultar en MySQL solo los eventType que la cuenta tiene activos
+                var activeEventTypes = activeKeys
+                    .Select(k => k.StartsWith("alarm:", StringComparison.OrdinalIgnoreCase) ? "alarm" : k)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+                where.Append(" AND eventType IN @EventTypes");
+                parameters.Add("EventTypes", activeEventTypes);
+            }
             else
             {
                 where.Append(" AND eventType IN @EventTypes");
@@ -144,6 +154,10 @@ public sealed class AlertasController : ControllerBase
             foreach (var evt in rows)
             {
                 var resolvedKey = AlertEventCatalog.ResolveEventKey(evt.EventType, evt.AlarmType);
+
+                // Omitir alarmas fuera del catálogo (ej. alarm:vibration) salvo que se hayan pedido explícitamente
+                if (string.IsNullOrWhiteSpace(eventKey) && !AlertEventCatalog.IsValidEventKey(resolvedKey))
+                    continue;
 
                 if (activeKeys is not null && !activeKeys.Contains(resolvedKey))
                     continue;
